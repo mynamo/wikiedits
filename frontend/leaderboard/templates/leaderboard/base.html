@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WikiWars</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #1a1a1a;
+      background: #fafafa;
+    }
+    h1 { margin-bottom: 0; }
+    nav { margin-bottom: 1.5rem; }
+    nav a { margin-right: 1rem; color: #0645ad; text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 2rem; background: #fff; }
+    th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #ddd; }
+    th { background: #f0f0f0; }
+    .error { color: #b00020; }
+    .muted { color: #777; }
+    .live-feed { list-style: none; padding: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.85rem; }
+    .live-feed li { padding: 0.4rem 0.2rem; border-bottom: 1px solid #eee; }
+    .live-feed li.error { border-color: #f3c2c2; }
+  </style>
+</head>
+<body>
+  <h1>WikiWars 🔥📖</h1>
+  <p class="muted">Real-time Wikipedia edit-war detection.</p>
+  <nav>
+    <a href="{% url 'index' %}">Leaderboard</a>
+    <a href="{% url 'history' %}">History</a>
+  </nav>
+  {% block content %}{% endblock %}
+</body>
+</html>

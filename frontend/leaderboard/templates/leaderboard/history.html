@@ -1,0 +1,29 @@
+{% extends "leaderboard/base.html" %}
+
+{% block content %}
+<h2>Conflict history</h2>
+<p class="muted">Replayed from the capped Redis stream the processor writes to — most recent first.</p>
+{% if error %}
+  <p class="error">Could not reach the API at the configured URL: {{ error }}</p>
+{% elif not events %}
+  <p class="muted">No conflicts detected yet.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>Time</th><th>Article</th><th>Score</th><th>Reverts</th><th>Editors</th><th>Triggered by</th></tr>
+  </thead>
+  <tbody>
+    {% for event in events %}
+    <tr>
+      <td>{{ event.ts_display }}</td>
+      <td>{{ event.wiki }}:{{ event.title }}</td>
+      <td>{{ event.score }}</td>
+      <td>{{ event.revert_count }}</td>
+      <td>{{ event.editor_count }}</td>
+      <td>{{ event.trigger_editor }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
