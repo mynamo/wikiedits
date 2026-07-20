@@ -1,70 +1,59 @@
 {% extends "leaderboard/base.html" %}
+{% load humanize %}
 
 {% block content %}
-<h2>Leaderboard</h2>
 {% if error %}
   <p class="error">Could not reach the API at the configured URL: {{ error }}</p>
-{% elif not leaderboard %}
-  <p class="muted">No conflict data yet — waiting for edits to flow through the pipeline.</p>
-{% else %}
-<table>
-  <thead>
-    <tr><th>#</th><th>Article</th><th>Score</th></tr>
-  </thead>
-  <tbody>
-    {% for row in leaderboard %}
-    <tr>
-      <td>{{ forloop.counter }}</td>
-      <td>{{ row.article }}</td>
-      <td>{{ row.score }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
 {% endif %}
 
-<h2>Live conflicts</h2>
-<p class="muted">Streamed straight from the API's WebSocket as they're detected. The ranked table above reflects page-load time — refresh to re-rank.</p>
-<ul id="live-feed" class="live-feed">
-  <li class="muted">Waiting for conflict events&hellip;</li>
-</ul>
+<div class="hero">
+  <div class="big-number">
+    {% if total_edits is not None %}{{ total_edits|intcomma }}{% else %}—{% endif %}
+  </div>
+  <div class="hero-label">edits tracked across Wikipedia since this dashboard started</div>
+</div>
 
-<script>
-  const feed = document.getElementById("live-feed");
-  const MAX_ITEMS = 25;
-  let placeholderCleared = false;
+<div class="cards">
+  <div class="card">
+    <h2>🔥 Top 5 trending</h2>
+    <p class="sub">Most-edited articles in the last hour — what the world is working on right now.</p>
+    {% if trending %}
+    <table>
+      <tbody>
+        {% for row in trending %}
+        <tr>
+          <td><span class="rank">{{ forloop.counter }}</span>
+            {% if row.url %}<a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}
+          </td>
+          <td class="metric">{{ row.edits }} edits</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No edit activity recorded yet.</p>
+    {% endif %}
+  </div>
 
-  const ws = new WebSocket("{{ ws_url }}");
-
-  ws.onmessage = (event) => {
-    let data;
-    try {
-      data = JSON.parse(event.data);
-    } catch (err) {
-      return;
-    }
-
-    if (!placeholderCleared) {
-      feed.innerHTML = "";
-      placeholderCleared = true;
-    }
-
-    const when = new Date(data.ts * 1000).toLocaleTimeString();
-    const li = document.createElement("li");
-    li.textContent = `[${when}] ${data.wiki}:${data.title} — score ${data.score} ` +
-      `(${data.revert_count} reverts, ${data.editor_count} editors, triggered by ${data.trigger_editor})`;
-    feed.prepend(li);
-
-    while (feed.children.length > MAX_ITEMS) {
-      feed.removeChild(feed.lastChild);
-    }
-  };
-
-  ws.onerror = () => {
-    const li = document.createElement("li");
-    li.className = "error";
-    li.textContent = "Live feed connection failed.";
-    feed.prepend(li);
-  };
-</script>
+  <div class="card">
+    <h2>⚔️ Top 5 conflicts</h2>
+    <p class="sub">Articles with the most editing disputes — reverts and clashing editors, not just volume.</p>
+    {% if leaderboard %}
+    <table>
+      <tbody>
+        {% for row in leaderboard %}
+        <tr>
+          <td><span class="rank">{{ forloop.counter }}</span>
+            {% if row.url %}<a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}
+          </td>
+          <td class="metric">{{ row.score }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No conflicts detected yet.</p>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}
