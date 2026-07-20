@@ -2,6 +2,8 @@
 API service: serves the frontend.
 
 - REST:      GET /leaderboard      -> top-N most conflicted articles right now
+             GET /trending         -> top-N most-edited articles right now
+             GET /stats            -> global counters (total edits seen worldwide)
              GET /article/{title}  -> current window stats for one article
              GET /conflicts/history -> most recent conflict events (Redis stream
                                       replay — no Postgres involved)
@@ -99,6 +101,27 @@ async def leaderboard(n: int = 20):
     raw = await r.zrevrange("leaderboard", 0, n - 1, withscores=True)
     return [
         {"article": member, "score": score}
+        for member, score in raw
+        if score > 0
+    ]
+
+
+@app.get("/stats")
+async def stats():
+    """Global counters for the dashboard. `total_edits` is the cumulative
+    number of edits the pipeline has seen across all wikis since it started."""
+    total = await r.get("stats:edits:total")
+    return {"total_edits": int(total or 0)}
+
+
+@app.get("/trending")
+async def trending(n: int = 20):
+    """Top-N most-edited articles right now, ranked by raw edit volume in the
+    window (distinct from /leaderboard, which weights reverts). A decent proxy
+    for 'what's happening on Wikipedia right now'."""
+    raw = await r.zrevrange("trending", 0, n - 1, withscores=True)
+    return [
+        {"article": member, "edits": int(score)}
         for member, score in raw
         if score > 0
     ]

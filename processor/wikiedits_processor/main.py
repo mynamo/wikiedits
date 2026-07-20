@@ -13,6 +13,8 @@ Redis data model:
     zset    reverts:{wiki}:{title}  -> member=rev_id,   score=timestamp
     set     editors:{wiki}:{title}  -> editor names (EXPIREd with window)
     zset    leaderboard              -> member=wiki:title, score=conflict score
+    zset    trending                 -> member=wiki:title, score=edits in window
+    str     stats:edits:total        -> cumulative count of every edit seen (all wikis)
     pub/sub channel "conflicts"      -> JSON conflict events for the API's WebSocket
     stream  conflicts:history        -> capped append-only log of conflict events,
                                         for replay/history (no Postgres — Redis is
@@ -22,6 +24,7 @@ Redis data model:
 import json
 import logging
 import os
+import re
 import time
 
 import redis
@@ -41,10 +44,25 @@ ONLY_WIKI = os.getenv("ONLY_WIKI", "enwiki")                   # start focused; 
 HISTORY_STREAM = "conflicts:history"
 HISTORY_MAXLEN = int(os.getenv("HISTORY_MAXLEN", "10000"))    # capped log, not unbounded storage
 
-# Cheap revert detection: MediaWiki tags undo/rollback edits for us.
-# Manual reverts (re-typing old content) need SHA1 comparison via the
-# Action API — that's Phase 5.
+TOTAL_EDITS_KEY = "stats:edits:total"    # cumulative count of every edit seen worldwide
+
+# Revert detection. In theory MediaWiki tags undo/rollback edits for us, but
+# the `mediawiki.recentchange` SSE stream does NOT carry a `tags` field, so in
+# practice we fall back to matching the edit summary. MediaWiki's undo/rollback
+# UI writes recognisable comments ("Reverted edits by...", "Undid revision...",
+# "Restored revision..."). Manual reverts with no telltale comment still need
+# SHA1 comparison via the Action API — that's Phase 5.
 REVERT_TAGS = {"mw-undo", "mw-rollback", "mw-manual-revert"}
+REVERT_COMMENT_RE = re.compile(
+    r"\b(?:reverted|undid revision|restored revision|rollback|reverting)\b",
+    re.IGNORECASE,
+)
+
+
+def is_revert(change: dict) -> bool:
+    if REVERT_TAGS & set(change.get("tags") or []):
+        return True
+    return bool(REVERT_COMMENT_RE.search(change.get("comment") or ""))
 
 
 def article_keys(wiki: str, title: str) -> dict:
@@ -58,6 +76,10 @@ def article_keys(wiki: str, title: str) -> dict:
 
 
 def process_edit(r: redis.Redis, change: dict) -> None:
+    # Count every edit that reaches us (all wikis, bots included) before any
+    # filtering — this powers the "edits worldwide" stat on the dashboard.
+    r.incr(TOTAL_EDITS_KEY)
+
     wiki = change.get("wiki", "")
     if ONLY_WIKI and wiki != ONLY_WIKI:
         return
@@ -68,7 +90,7 @@ def process_edit(r: redis.Redis, change: dict) -> None:
     now = time.time()
     keys = article_keys(wiki, title)
     rev_id = str(change.get("revision", {}).get("new", now))
-    is_revert = bool(REVERT_TAGS & set(change.get("tags", []) or []))
+    revert = is_revert(change)
 
     pipe = r.pipeline()
     cutoff = now - WINDOW_SECONDS
@@ -77,7 +99,7 @@ def process_edit(r: redis.Redis, change: dict) -> None:
     pipe.zremrangebyscore(keys["edits"], 0, cutoff)
     pipe.expire(keys["edits"], WINDOW_SECONDS)
 
-    if is_revert:
+    if revert:
         pipe.zadd(keys["reverts"], {rev_id: now})
     pipe.zremrangebyscore(keys["reverts"], 0, cutoff)
     pipe.expire(keys["reverts"], WINDOW_SECONDS)
@@ -88,12 +110,16 @@ def process_edit(r: redis.Redis, change: dict) -> None:
 
     pipe.zcard(keys["reverts"])
     pipe.scard(keys["editors"])
+    pipe.zcard(keys["edits"])
     results = pipe.execute()
 
-    revert_count, editor_count = results[-2], results[-1]
+    revert_count, editor_count, edit_count = results[-3], results[-2], results[-1]
     score = revert_count * 3 + editor_count
 
     r.zadd("leaderboard", {keys["id"]: score})
+    # "Trending" = raw edit volume in the window (distinct from the conflict
+    # leaderboard, which weights reverts). Good proxy for "what's happening now".
+    r.zadd("trending", {keys["id"]: edit_count})
 
     if score >= CONFLICT_THRESHOLD and revert_count >= 2:
         event = {

@@ -16,7 +16,7 @@
     {% for event in events %}
     <tr>
       <td>{{ event.ts_display }}</td>
-      <td>{{ event.wiki }}:{{ event.title }}</td>
+      <td>{% if event.url %}<a href="{{ event.url }}" target="_blank" rel="noopener">{{ event.title }}</a>{% else %}{{ event.title }}{% endif %}</td>
       <td>{{ event.score }}</td>
       <td>{{ event.revert_count }}</td>
       <td>{{ event.editor_count }}</td>

@@ -26,13 +26,14 @@ def spy_publish(r):
     return calls
 
 
-def edit(wiki="enwiki", title="Some_Article", user="alice", bot=False, tags=None, rev=1):
+def edit(wiki="enwiki", title="Some_Article", user="alice", bot=False, tags=None, comment="", rev=1):
     return {
         "wiki": wiki,
         "title": title,
         "user": user,
         "bot": bot,
         "tags": tags or [],
+        "comment": comment,
         "revision": {"old": rev - 1, "new": rev},
     }
 
@@ -52,6 +53,16 @@ def test_process_edit_skips_non_matching_wiki(r, monkeypatch):
     proc_main.process_edit(r, edit(wiki="dewiki"))
     assert r.zcard("edits:dewiki:Some_Article") == 0
     assert r.zscore("leaderboard", "dewiki:Some_Article") is None
+
+
+def test_total_edits_counter_counts_everything_before_filtering(r, monkeypatch):
+    monkeypatch.setattr(proc_main, "ONLY_WIKI", "enwiki")
+    proc_main.process_edit(r, edit(wiki="enwiki", user="alice"))   # kept
+    proc_main.process_edit(r, edit(wiki="dewiki", user="bob"))     # filtered (wiki)
+    proc_main.process_edit(r, edit(wiki="enwiki", bot=True))       # filtered (bot)
+
+    # All three still count toward the worldwide total.
+    assert r.get(proc_main.TOTAL_EDITS_KEY) == "3"
 
 
 def test_process_edit_skips_bot_edits(r, monkeypatch):
@@ -80,6 +91,40 @@ def test_process_edit_ignores_non_revert_tags(r, monkeypatch):
     monkeypatch.setattr(proc_main, "ONLY_WIKI", "enwiki")
     proc_main.process_edit(r, edit(user="alice", tags=["wikieditor"], rev=1))
     assert r.zcard("reverts:enwiki:Some_Article") == 0
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "Reverted edits by [[Special:Contributions/1.2.3.4|1.2.3.4]] to last version",
+        "Undid revision 1364952295 by Someone",
+        "Restored revision 1309651611 by Someone",
+        "Reverting possible vandalism",
+    ],
+)
+def test_process_edit_detects_revert_via_comment(r, monkeypatch, comment):
+    monkeypatch.setattr(proc_main, "ONLY_WIKI", "enwiki")
+    proc_main.process_edit(r, edit(user="alice", comment=comment, rev=1))
+    assert r.zcard("reverts:enwiki:Some_Article") == 1
+
+
+def test_process_edit_ignores_ordinary_comment(r, monkeypatch):
+    monkeypatch.setattr(proc_main, "ONLY_WIKI", "enwiki")
+    proc_main.process_edit(r, edit(user="alice", comment="Added a citation and fixed a typo", rev=1))
+    assert r.zcard("reverts:enwiki:Some_Article") == 0
+
+
+def test_process_edit_updates_trending_by_edit_volume(r, monkeypatch):
+    monkeypatch.setattr(proc_main, "ONLY_WIKI", "enwiki")
+    proc_main.process_edit(r, edit(user="alice", rev=1))
+    proc_main.process_edit(r, edit(user="bob", rev=2))
+    proc_main.process_edit(r, edit(title="Quiet_Article", user="carol", rev=3))
+
+    # Some_Article had 2 edits, Quiet_Article had 1.
+    assert r.zscore("trending", "enwiki:Some_Article") == 2
+    assert r.zscore("trending", "enwiki:Quiet_Article") == 1
+    top = r.zrevrange("trending", 0, 0)
+    assert top == ["enwiki:Some_Article"]
 
 
 def test_process_edit_publishes_conflict_when_threshold_crossed(r, monkeypatch):
